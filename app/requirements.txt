@@ -1,0 +1,1 @@
+# OpenClaw uses only the Python stdlib. No runtime dependencies.

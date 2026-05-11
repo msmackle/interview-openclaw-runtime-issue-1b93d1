@@ -1,0 +1,15 @@
+services:
+  openclaw:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: apex-tse/openclaw:latest
+    container_name: openclaw
+    ports:
+      - "18080:8000"
+    environment:
+      OPENCLAW_HOLD_SECONDS: "30"
+      OPENCLAW_DEFAULT_ALLOC_MB: "40"
+    restart: "no"
+    mem_limit: 256m
+    memswap_limit: 256m
