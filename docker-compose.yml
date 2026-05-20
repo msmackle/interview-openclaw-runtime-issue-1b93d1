@@ -10,6 +10,8 @@ services:
     environment:
       OPENCLAW_HOLD_SECONDS: "30"
       OPENCLAW_DEFAULT_ALLOC_MB: "40"
+      OPENCLAW_MAX_CONCURRENT_SLOTS: "4"
+      OPENCLAW_MAX_MEMORY_MB: "256"
     restart: "no"
     mem_limit: 256m
     memswap_limit: 256m

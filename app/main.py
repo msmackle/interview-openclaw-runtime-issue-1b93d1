@@ -25,10 +25,14 @@ LOG = logging.getLogger("openclaw")
 
 DEFAULT_HOLD_SECONDS = float(os.environ.get("OPENCLAW_HOLD_SECONDS", "30"))
 DEFAULT_ALLOC_MB = int(os.environ.get("OPENCLAW_DEFAULT_ALLOC_MB", "40"))
+MAX_CONCURRENT_SLOTS = int(os.environ.get("OPENCLAW_MAX_CONCURRENT_SLOTS", "8"))
+MAX_MEMORY_MB = int(os.environ.get("OPENCLAW_MAX_MEMORY_MB", str(MAX_CONCURRENT_SLOTS * 1024)))
+MEMORY_BUFFER_SIZE = 16 # extra buffer to prevent OOM due to memory accounting imprecision
 PORT = int(os.environ.get("PORT", "8000"))
 
 _active_runs: dict[str, dict] = {}
 _active_lock = threading.Lock()
+_semaphore = threading.Semaphore(MAX_CONCURRENT_SLOTS)
 
 
 def _allocate(mb: int) -> bytearray:
@@ -51,6 +55,7 @@ def _run_task(run_id: str, alloc_mb: int, hold_seconds: float) -> None:
     finally:
         with _active_lock:
             _active_runs.pop(run_id, None)
+        _semaphore.release()
         _emit("run.released", run_id=run_id, active=len(_active_runs))
 
 
@@ -79,7 +84,9 @@ class Handler(BaseHTTPRequestHandler):
             with _active_lock:
                 total_mb = sum(r["alloc_mb"] for r in _active_runs.values())
                 active = len(_active_runs)
-            self._json(200, {"active_runs": active, "approx_alloc_mb": total_mb})
+
+            self._json(200, {"active_runs": active, "approx_alloc_mb": total_mb, 
+                             "available_slots": max(0, MAX_CONCURRENT_SLOTS - active)})
             return
         self._json(404, {"error": "not found"})
 
@@ -100,6 +107,15 @@ class Handler(BaseHTTPRequestHandler):
         run_id = payload.get("run_id") or str(uuid.uuid4())
 
         _emit("run.accepted", run_id=run_id, alloc_mb=alloc_mb, hold_seconds=hold_seconds)
+        
+        if alloc_mb > MAX_MEMORY_MB-MEMORY_BUFFER_SIZE:  # sanity check to prevent OOM
+            _emit("run.rejected", run_id=run_id, reason="alloc_mb exceeds max capacity")
+            self._json(400, {"error": f"alloc_mb exceeds max capacity of {MAX_MEMORY_MB-MEMORY_BUFFER_SIZE} MB"})
+            return
+        if not _semaphore.acquire(blocking=False):
+            _emit("run.rejected", run_id=run_id, reason="max concurrency reached")
+            self._json(429, {"error": "max concurrency reached"})
+            return
         thread = threading.Thread(
             target=_run_task,
             args=(run_id, alloc_mb, hold_seconds),
